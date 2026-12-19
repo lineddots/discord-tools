@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131b">
+  <title>1x Staff Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+</head>
+<body>
+  <main class="login-shell">
+    <section class="login-card">
+      <div class="brand-mark">1x</div>
+      <p class="eyebrow">STAFF CONSOLE</p>
+      <h1>Blacklist dashboard</h1>
+      <p class="muted">Sign in with Discord. Access is limited to the configured bot staff role.</p>
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+          <div class="notice notice-{{ category }}">{{ message }}</div>
+        {% endfor %}
+      {% endwith %}
+      <a class="button button-primary login-button" href="{{ url_for('login') }}">Continue with Discord</a>
+      <p class="fine-print">Your staff role is checked with Discord whenever you access the dashboard.</p>
+    </section>
+  </main>
+</body>
+</html>

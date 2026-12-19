@@ -3,11 +3,13 @@ import logging
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TypedDict
+from typing import Iterator, TypedDict
 
 import discord
+import portalocker
 from discord import app_commands
 from discord.ext import commands
 
@@ -18,7 +20,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("1x")
 ACCOUNT_ID_PATTERN = re.compile(r"[0-9]{17,20}")
-BOT_STAFF_ROLE_ID = 1583864939184005140
+BOT_STAFF_ROLE_ID = 1583871105339494440
 
 
 class BlacklistEntry(TypedDict):
@@ -44,6 +46,16 @@ class BlacklistData(TypedDict):
 class AccountBlacklist:
     def __init__(self, path: Path) -> None:
         self.path = path
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        lock_path = self.path.with_name(f"{self.path.name}.lock")
+        try:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            with portalocker.Lock(str(lock_path), mode="a", timeout=10):
+                yield
+        except (OSError, portalocker.exceptions.LockException) as exc:
+            raise RuntimeError(f"Could not lock blacklist file {self.path}") from exc
 
     @staticmethod
     def _valid_timestamp(value: object) -> bool:
@@ -181,32 +193,34 @@ class AccountBlacklist:
                     ) from exc
 
     def add(self, guild_id: int, account_id: str, reason: str) -> None:
-        data = self._read()
-        guild_data = data["guilds"].setdefault(
-            str(guild_id),
-            {"accounts": {}, "history": []},
-        )
-        guild_accounts = guild_data["accounts"]
-        if account_id in guild_accounts:
-            raise ValueError("That account is already blacklisted in this server")
-        added_at = datetime.now(timezone.utc).isoformat()
-        guild_accounts[account_id] = {"reason": reason, "added_at": added_at}
-        guild_data["history"].append(
-            {"account_id": account_id, "added_at": added_at}
-        )
-        self._write(data)
+        with self._locked():
+            data = self._read()
+            guild_data = data["guilds"].setdefault(
+                str(guild_id),
+                {"accounts": {}, "history": []},
+            )
+            guild_accounts = guild_data["accounts"]
+            if account_id in guild_accounts:
+                raise ValueError("That account is already blacklisted in this server")
+            added_at = datetime.now(timezone.utc).isoformat()
+            guild_accounts[account_id] = {"reason": reason, "added_at": added_at}
+            guild_data["history"].append(
+                {"account_id": account_id, "added_at": added_at}
+            )
+            self._write(data)
 
     def remove(self, guild_id: int, account_id: str) -> bool:
-        data = self._read()
-        guild_data = data["guilds"].get(str(guild_id))
-        if guild_data is None:
-            return False
-        guild_accounts = guild_data["accounts"]
-        if account_id not in guild_accounts:
-            return False
-        del guild_accounts[account_id]
-        self._write(data)
-        return True
+        with self._locked():
+            data = self._read()
+            guild_data = data["guilds"].get(str(guild_id))
+            if guild_data is None:
+                return False
+            guild_accounts = guild_data["accounts"]
+            if account_id not in guild_accounts:
+                return False
+            del guild_accounts[account_id]
+            self._write(data)
+            return True
 
     def get_reason(self, guild_id: int, account_id: int) -> str | None:
         guild_data = self._read()["guilds"].get(str(guild_id))
@@ -223,6 +237,12 @@ class AccountBlacklist:
             account_id: entry["reason"]
             for account_id, entry in guild_data["accounts"].items()
         }
+
+    def list_entries(self, guild_id: int) -> dict[str, BlacklistEntry]:
+        guild_data = self._read()["guilds"].get(str(guild_id))
+        if guild_data is None:
+            return {}
+        return dict(guild_data["accounts"])
 
     def stats(
         self,

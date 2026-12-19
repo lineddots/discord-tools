@@ -23,7 +23,7 @@ A minimal Discord bot with `/ping` and `/about` slash commands, built with
    ```
 
 5. Copy `.env.example` to `.env`, replace the example value with the bot token
-   from the Developer Portal, then export it in your shell:
+   and dashboard settings, then export them in your shell:
 
    ```sh
    set -a
@@ -37,6 +37,33 @@ A minimal Discord bot with `/ping` and `/about` slash commands, built with
    python bot.py
    ```
 
+## Web dashboard
+
+The staff dashboard provides blacklist totals, weekly additions, and tools to
+add or remove accounts. It uses Discord OAuth2 and checks the user's staff role
+against the configured server on every dashboard request.
+
+1. In the Discord Developer Portal, open the bot's application and add the
+   exact redirect URI from `DASHBOARD_REDIRECT_URI` under **OAuth2** >
+   **Redirects**. For local setup, use
+   `http://127.0.0.1:8000/oauth/callback`.
+2. Set `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` from that application,
+   `DISCORD_GUILD_ID` to the server ID, and `DASHBOARD_SECRET_KEY` to a long
+   random secret. The bot must be in that server. Use the same `DISCORD_TOKEN`
+   as the bot.
+3. Keep the bot running, and start the dashboard in another terminal:
+
+   ```sh
+   python dashboard.py
+   ```
+
+4. Open <http://127.0.0.1:8000> and sign in with a Discord account that has
+   staff role ID `1583871105339494440` in the configured server.
+
+For deployment, serve the dashboard behind HTTPS, use a persistent secret,
+set `DASHBOARD_COOKIE_SECURE=true`, and configure `DASHBOARD_REDIRECT_URI` to
+the public HTTPS callback URL. Do not expose the dashboard over plain HTTP.
+
 The bot registers its slash commands on startup. Keep the token private and
 never commit `.env`.
 
@@ -46,7 +73,7 @@ Global slash commands may take a little while to appear after the first sync.
 
 Blacklist entries are per-server and are stored in
 `blacklisted_accounts.json` by default. Members with bot staff role ID
-`1583864939184005140` can use:
+`1583871105339494440` can use:
 
 - `/blacklist add account_id reason` to add a Discord user ID.
 - `/blacklist remove account_id` to remove it.

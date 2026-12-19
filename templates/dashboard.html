@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131b">
+  <title>1x Staff Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">1x</span><span>Staff console</span></a>
+    <div class="topbar-user">
+      <span>{{ username }}</span>
+      <form method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button button-quiet" type="submit">Sign out</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="page-heading">
+      <div>
+        <p class="eyebrow">ACCOUNT SAFETY</p>
+        <h1>Blacklist overview</h1>
+        <p class="muted">Review blacklist activity and manage accounts for this server.</p>
+      </div>
+      <span class="live-pill"><span></span> LIVE DATA</span>
+    </section>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="notice notice-{{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    <section class="stats-grid" aria-label="Blacklist statistics">
+      <article class="stat-card">
+        <p class="stat-label">TOTAL BLACKLISTED</p>
+        <p class="stat-value">{{ "{:,}".format(total) }}</p>
+        <p class="stat-caption">All recorded additions, including removed accounts</p>
+      </article>
+      <article class="stat-card stat-card-accent">
+        <p class="stat-label">ADDED THIS WEEK</p>
+        <p class="stat-value">{{ "{:,}".format(this_week) }}</p>
+        <p class="stat-caption">Since Monday at 00:00 UTC</p>
+      </article>
+    </section>
+
+    <section class="content-grid">
+      <article class="panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">NEW ENTRY</p>
+            <h2>Blacklist an account</h2>
+          </div>
+        </div>
+        <form class="stack-form" method="post" action="{{ url_for('add_account') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label for="account_id">Discord user ID</label>
+          <input id="account_id" name="account_id" inputmode="numeric" pattern="[0-9]{17,20}" maxlength="20" placeholder="123456789012345678" required>
+          <label for="reason">Reason</label>
+          <textarea id="reason" name="reason" maxlength="500" rows="3" placeholder="Describe why this account is being added" required></textarea>
+          <button class="button button-primary" type="submit">Add to blacklist</button>
+        </form>
+        <p class="fine-print">Adding an account records the event for the lifetime and weekly statistics.</p>
+      </article>
+
+      <article class="panel list-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">ACTIVE ENTRIES</p>
+            <h2>Blacklisted accounts <span class="count-chip">{{ accounts|length }}</span></h2>
+          </div>
+        </div>
+        {% if accounts %}
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ACCOUNT</th><th>REASON</th><th></th></tr></thead>
+              <tbody>
+                {% for account_id, entry in accounts %}
+                  <tr>
+                    <td class="account-id">{{ account_id }}</td>
+                    <td class="reason-cell">{{ entry.reason }}</td>
+                    <td class="action-cell">
+                      <form method="post" action="{{ url_for('remove_account') }}" onsubmit="return confirm('Remove this account from the active blacklist?')">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="account_id" value="{{ account_id }}">
+                        <button class="button button-danger" type="submit">Remove</button>
+                      </form>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="empty-state">
+            <div class="empty-icon">✓</div>
+            <h3>No active entries</h3>
+            <p>Accounts added to the blacklist will appear here.</p>
+          </div>
+        {% endif %}
+      </article>
+    </section>
+    <p class="page-footnote">All changes are scoped to this server. Blacklist history is retained for statistics.</p>
+  </main>
+</body>
+</html>

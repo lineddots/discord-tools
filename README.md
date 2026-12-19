@@ -23,7 +23,8 @@ A minimal Discord bot with `/ping` and `/about` slash commands, built with
    ```
 
 5. Copy `.env.example` to `.env`, replace the example value with the bot token
-   and dashboard settings, then export them in your shell:
+   and dashboard settings. Both programs load this file automatically. If you
+   prefer shell variables, you can export them before starting:
 
    ```sh
    set -a

@@ -12,6 +12,10 @@ import discord
 import portalocker
 from discord import app_commands
 from discord.ext import commands
+from dotenv import load_dotenv
+
+
+load_dotenv(Path(__file__).with_name(".env"))
 
 
 logging.basicConfig(

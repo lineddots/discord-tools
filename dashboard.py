@@ -205,10 +205,9 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     @app.get("/dashboard")
     @staff_required
     def dashboard() -> Any:
-        guild_id = int(app.config["DISCORD_GUILD_ID"])
         try:
-            total, this_week = blacklist_store.stats(guild_id)
-            accounts = blacklist_store.list_entries(guild_id)
+            total, this_week = blacklist_store.stats()
+            accounts = blacklist_store.list_entries()
         except RuntimeError:
             logger.exception("Could not read dashboard blacklist data")
             abort(503, description="Blacklist storage could not be read.")
@@ -237,7 +236,6 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
 
         try:
             blacklist_store.add(
-                int(app.config["DISCORD_GUILD_ID"]),
                 account_id,
                 reason,
             )
@@ -259,10 +257,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
             flash("The account ID is invalid.", "error")
             return redirect(url_for("dashboard"))
         try:
-            removed = blacklist_store.remove(
-                int(app.config["DISCORD_GUILD_ID"]),
-                account_id,
-            )
+            removed = blacklist_store.remove(account_id)
         except RuntimeError:
             logger.exception("Could not remove dashboard blacklist entry")
             abort(503, description="Blacklist storage could not be updated.")
@@ -285,10 +280,29 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     return app
 
 
+def run_dashboard() -> None:
+    try:
+        dashboard_app = create_app()
+    except RuntimeError as exc:
+        logger.error("Dashboard could not start: %s", exc)
+        return
+
+    host = os.getenv("DASHBOARD_HOST", "127.0.0.1")
+    try:
+        port = int(os.getenv("DASHBOARD_PORT", "8000"))
+    except ValueError:
+        logger.error("DASHBOARD_PORT must be a number")
+        return
+    if not 1 <= port <= 65535:
+        logger.error("DASHBOARD_PORT must be between 1 and 65535")
+        return
+
+    logger.info("Starting dashboard on %s:%d", host, port)
+    try:
+        serve(dashboard_app, host=host, port=port)
+    except OSError:
+        logger.exception("Dashboard server failed to start")
+
+
 if __name__ == "__main__":
-    dashboard_app = create_app()
-    serve(
-        dashboard_app,
-        host=os.getenv("DASHBOARD_HOST", "127.0.0.1"),
-        port=int(os.getenv("DASHBOARD_PORT", "8000")),
-    )
+    run_dashboard()

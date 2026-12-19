@@ -52,18 +52,21 @@ against the configured server on every dashboard request.
    `DISCORD_GUILD_ID` to the server ID, and `DASHBOARD_SECRET_KEY` to a long
    random secret. The bot must be in that server. Use the same `DISCORD_TOKEN`
    as the bot.
-3. Keep the bot running, and start the dashboard in another terminal:
+3. Start the bot:
 
    ```sh
-   python dashboard.py
+   python bot.py
    ```
 
-4. Open <http://127.0.0.1:8000> and sign in with a Discord account that has
-   staff role ID `1583871105339494440` in the configured server.
+   This starts both the Discord bot and web dashboard. Open
+   <http://127.0.0.1:8000> and sign in with a Discord account that has staff
+   role ID `1583871105339494440` in the configured server.
 
 For deployment, serve the dashboard behind HTTPS, use a persistent secret,
 set `DASHBOARD_COOKIE_SECURE=true`, and configure `DASHBOARD_REDIRECT_URI` to
-the public HTTPS callback URL. Do not expose the dashboard over plain HTTP.
+the public HTTPS callback URL. Set `DASHBOARD_HOST=0.0.0.0` and
+`DASHBOARD_PORT` to the port assigned by your host. Do not expose the dashboard
+over plain HTTP.
 
 The bot registers its slash commands on startup. Keep the token private and
 never commit `.env`.
@@ -72,14 +75,14 @@ Global slash commands may take a little while to appear after the first sync.
 
 ## Blacklisted accounts
 
-Blacklist entries are per-server and are stored in
-`blacklisted_accounts.json` by default. Members with bot staff role ID
+Blacklist entries are global across every server where the bot is present and
+are stored in `blacklisted_accounts.json` by default. Members with bot staff role ID
 `1583871105339494440` can use:
 
-- `/blacklist add account_id reason` to add a Discord user ID using a
-  predefined reason.
-- `/blacklist remove account_id` to remove it.
-- `/blacklist list` to see the IDs in that server's list.
+- `/blacklist add account_id reason` to add a Discord user ID to the global
+  list using a predefined reason.
+- `/blacklist remove account_id` to remove it globally.
+- `/blacklist list` to see all globally blacklisted IDs.
 - `/announce channel` to post total and current-week blacklist statistics in a
   text channel.
 
@@ -91,12 +94,13 @@ To get an account ID, enable **Developer Mode** in Discord's **User Settings** >
 **Advanced**, then right-click the account and choose **Copy User ID**.
 
 The total counts all blacklist additions, including accounts later removed.
-The weekly count is additions since Monday at 00:00 UTC. Older blacklist files
-are migrated automatically; existing entries count toward the total, but their
-old add dates are unknown and do not count toward the weekly number. The staff
-role must exist in the server where the command is used.
+The weekly count is additions since Monday at 00:00 UTC. Existing per-server
+files are merged automatically; duplicate active accounts become one global
+entry, while historical additions are retained in the totals. Dates in the
+oldest file format are unknown and do not count toward the weekly number. The
+staff role must exist in the server where a command is used.
 
-When a listed account joins, 1x attempts to ban it from that server. The bot
-needs the **Ban Members** permission and a role higher than the joining
-account. For persistent hosting, keep the blacklist file on durable storage;
-set `BLACKLIST_PATH` to use a different file location.
+When a listed account joins any server where 1x is present, 1x attempts to ban
+it there. The bot needs the **Ban Members** permission and a role higher than
+the joining account in each server. For persistent hosting, keep the blacklist
+file on durable storage; set `BLACKLIST_PATH` to use a different file location.

@@ -9,9 +9,9 @@ A minimal Discord bot with `/ping` and `/about` slash commands, built with
    Set the bot's username to **1x** there; Discord controls the account username,
    not the bot code.
 2. In the bot's **Installation** settings, enable the `bot` and
-   `applications.commands` scopes. Give it permission to send messages,
-   embed links, and ban members, then install it in your server. Keep the bot's
-   role above accounts it needs to ban.
+   `applications.commands` scopes. Give it permission to send messages, read
+   message history, embed links, and ban members, then install it in your
+   server. Keep the bot's role above accounts it needs to ban.
 3. In the Developer Portal, enable **Server Members Intent** under **Bot** >
    **Privileged Gateway Intents**. The bot uses this to check new joins.
 4. Use Python 3.10 or newer and install dependencies:
@@ -84,7 +84,8 @@ are stored in `blacklisted_accounts.json` by default. Members with bot staff rol
 - `/blacklist remove account_id` to remove it globally.
 - `/blacklist list` to see all globally blacklisted IDs.
 - `/announce channel` to post total and current-week blacklist statistics in a
-  text channel.
+  text channel. The bot edits this post every five minutes, including after a
+  restart; only the latest announcement per server is kept up to date.
 
 Predefined blacklist reasons are scam or phishing, spam or unsolicited
 advertising, malicious or abusive bot, raid participation, impersonation,

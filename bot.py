@@ -1,0 +1,544 @@
+import json
+import logging
+import os
+import re
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import TypedDict
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("1x")
+ACCOUNT_ID_PATTERN = re.compile(r"[0-9]{17,20}")
+BOT_STAFF_ROLE_ID = 1583864939184005140
+
+
+class BlacklistEntry(TypedDict):
+    reason: str
+    added_at: str | None
+
+
+class BlacklistEvent(TypedDict):
+    account_id: str
+    added_at: str | None
+
+
+class GuildBlacklist(TypedDict):
+    accounts: dict[str, BlacklistEntry]
+    history: list[BlacklistEvent]
+
+
+class BlacklistData(TypedDict):
+    version: int
+    guilds: dict[str, GuildBlacklist]
+
+
+class AccountBlacklist:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @staticmethod
+    def _valid_timestamp(value: object) -> bool:
+        if value is None:
+            return True
+        if not isinstance(value, str):
+            return False
+        try:
+            timestamp = datetime.fromisoformat(value)
+        except ValueError:
+            return False
+        return timestamp.tzinfo is not None and timestamp.utcoffset() is not None
+
+    def _read_legacy(self, data: dict[object, object]) -> BlacklistData:
+        guilds: dict[str, GuildBlacklist] = {}
+        for guild_id, old_accounts in data.items():
+            if (
+                not isinstance(guild_id, str)
+                or ACCOUNT_ID_PATTERN.fullmatch(guild_id) is None
+                or not isinstance(old_accounts, dict)
+            ):
+                raise RuntimeError(f"Blacklist file {self.path} has an invalid format")
+
+            accounts: dict[str, BlacklistEntry] = {}
+            history: list[BlacklistEvent] = []
+            for account_id, reason in old_accounts.items():
+                if (
+                    not isinstance(account_id, str)
+                    or ACCOUNT_ID_PATTERN.fullmatch(account_id) is None
+                    or not isinstance(reason, str)
+                ):
+                    raise RuntimeError(
+                        f"Blacklist file {self.path} has an invalid format"
+                    )
+                accounts[account_id] = {"reason": reason, "added_at": None}
+                history.append({"account_id": account_id, "added_at": None})
+            guilds[guild_id] = {"accounts": accounts, "history": history}
+        return {"version": 2, "guilds": guilds}
+
+    def _read(self) -> BlacklistData:
+        try:
+            contents = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {"version": 2, "guilds": {}}
+        except OSError as exc:
+            raise RuntimeError(f"Could not read blacklist file {self.path}") from exc
+
+        try:
+            data = json.loads(contents)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Could not read blacklist file {self.path}") from exc
+
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Blacklist file {self.path} has an invalid format")
+
+        if "version" not in data:
+            return self._read_legacy(data)
+        if data.get("version") != 2 or not isinstance(data.get("guilds"), dict):
+            raise RuntimeError(f"Blacklist file {self.path} has an invalid format")
+
+        guilds: dict[str, GuildBlacklist] = {}
+        for guild_id, guild_data in data["guilds"].items():
+            if (
+                not isinstance(guild_id, str)
+                or ACCOUNT_ID_PATTERN.fullmatch(guild_id) is None
+                or not isinstance(guild_data, dict)
+                or not isinstance(guild_data.get("accounts"), dict)
+                or not isinstance(guild_data.get("history"), list)
+            ):
+                raise RuntimeError(f"Blacklist file {self.path} has an invalid format")
+
+            accounts: dict[str, BlacklistEntry] = {}
+            for account_id, entry in guild_data["accounts"].items():
+                if (
+                    not isinstance(account_id, str)
+                    or ACCOUNT_ID_PATTERN.fullmatch(account_id) is None
+                    or not isinstance(entry, dict)
+                    or not isinstance(entry.get("reason"), str)
+                    or not self._valid_timestamp(entry.get("added_at"))
+                ):
+                    raise RuntimeError(
+                        f"Blacklist file {self.path} has an invalid format"
+                    )
+                accounts[account_id] = {
+                    "reason": entry["reason"],
+                    "added_at": entry["added_at"],
+                }
+
+            history: list[BlacklistEvent] = []
+            for event in guild_data["history"]:
+                if (
+                    not isinstance(event, dict)
+                    or not isinstance(event.get("account_id"), str)
+                    or ACCOUNT_ID_PATTERN.fullmatch(event["account_id"]) is None
+                    or not self._valid_timestamp(event.get("added_at"))
+                ):
+                    raise RuntimeError(
+                        f"Blacklist file {self.path} has an invalid format"
+                    )
+                history.append(
+                    {
+                        "account_id": event["account_id"],
+                        "added_at": event["added_at"],
+                    }
+                )
+            guilds[guild_id] = {"accounts": accounts, "history": history}
+
+        return {"version": 2, "guilds": guilds}
+
+    def _write(self, data: BlacklistData) -> None:
+        temporary_path: Path | None = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.path.parent,
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                json.dump(data, temporary_file, indent=2, sort_keys=True)
+                temporary_file.write("\n")
+            os.replace(temporary_path, self.path)
+        except OSError as exc:
+            raise RuntimeError(f"Could not write blacklist file {self.path}") from exc
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    raise RuntimeError(
+                        f"Could not clean up temporary blacklist file {temporary_path}"
+                    ) from exc
+
+    def add(self, guild_id: int, account_id: str, reason: str) -> None:
+        data = self._read()
+        guild_data = data["guilds"].setdefault(
+            str(guild_id),
+            {"accounts": {}, "history": []},
+        )
+        guild_accounts = guild_data["accounts"]
+        if account_id in guild_accounts:
+            raise ValueError("That account is already blacklisted in this server")
+        added_at = datetime.now(timezone.utc).isoformat()
+        guild_accounts[account_id] = {"reason": reason, "added_at": added_at}
+        guild_data["history"].append(
+            {"account_id": account_id, "added_at": added_at}
+        )
+        self._write(data)
+
+    def remove(self, guild_id: int, account_id: str) -> bool:
+        data = self._read()
+        guild_data = data["guilds"].get(str(guild_id))
+        if guild_data is None:
+            return False
+        guild_accounts = guild_data["accounts"]
+        if account_id not in guild_accounts:
+            return False
+        del guild_accounts[account_id]
+        self._write(data)
+        return True
+
+    def get_reason(self, guild_id: int, account_id: int) -> str | None:
+        guild_data = self._read()["guilds"].get(str(guild_id))
+        if guild_data is None:
+            return None
+        entry = guild_data["accounts"].get(str(account_id))
+        return entry["reason"] if entry is not None else None
+
+    def list_accounts(self, guild_id: int) -> dict[str, str]:
+        guild_data = self._read()["guilds"].get(str(guild_id))
+        if guild_data is None:
+            return {}
+        return {
+            account_id: entry["reason"]
+            for account_id, entry in guild_data["accounts"].items()
+        }
+
+    def stats(
+        self,
+        guild_id: int,
+        now: datetime | None = None,
+    ) -> tuple[int, int]:
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise ValueError("Stats time must include a timezone")
+        current_time = current_time.astimezone(timezone.utc)
+        week_start = current_time.replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        ) - timedelta(days=current_time.weekday())
+
+        guild_data = self._read()["guilds"].get(str(guild_id))
+        if guild_data is None:
+            return 0, 0
+
+        total = len(guild_data["history"])
+        this_week = sum(
+            1
+            for event in guild_data["history"]
+            if event["added_at"] is not None
+            and week_start
+            <= datetime.fromisoformat(event["added_at"]).astimezone(timezone.utc)
+            <= current_time
+        )
+        return total, this_week
+
+
+blacklist_store = AccountBlacklist(
+    Path(os.getenv("BLACKLIST_PATH", "blacklisted_accounts.json"))
+)
+
+
+class OneXBot(commands.Bot):
+    def __init__(self) -> None:
+        intents = discord.Intents.default()
+        intents.members = True
+        super().__init__(
+            command_prefix=commands.when_mentioned,
+            intents=intents,
+            activity=discord.Game(name="/about"),
+        )
+
+    async def setup_hook(self) -> None:
+        synced = await self.tree.sync()
+        logger.info("Synced %d slash command(s)", len(synced))
+
+
+bot = OneXBot()
+
+blacklist = app_commands.Group(
+    name="blacklist",
+    description="Manage accounts blocked from joining this server.",
+    guild_only=True,
+)
+
+
+@bot.tree.command(name="ping", description="Check whether 1x is responding.")
+async def ping(interaction: discord.Interaction) -> None:
+    latency_ms = round(bot.latency * 1000)
+    await interaction.response.send_message(f"Pong! `{latency_ms} ms`")
+
+
+@bot.tree.command(name="about", description="Learn about 1x.")
+async def about(interaction: discord.Interaction) -> None:
+    embed = discord.Embed(
+        title="1x",
+        description="A small, friendly Discord bot.",
+        color=discord.Color.blurple(),
+    )
+    await interaction.response.send_message(embed=embed)
+
+
+async def require_bot_staff(interaction: discord.Interaction) -> int | None:
+    if (
+        interaction.guild is None
+        or not isinstance(interaction.user, discord.Member)
+        or not any(
+            role.id == BOT_STAFF_ROLE_ID for role in interaction.user.roles
+        )
+    ):
+        await interaction.response.send_message(
+            "Only members with the bot staff role can use this command.",
+            ephemeral=True,
+        )
+        return None
+    return interaction.guild.id
+
+
+@blacklist.command(name="add", description="Blacklist an account in this server.")
+@app_commands.describe(
+    account_id="The account's numeric Discord user ID",
+    reason="Why this account is being blocked (up to 500 characters)",
+)
+async def blacklist_add(
+    interaction: discord.Interaction,
+    account_id: str,
+    reason: app_commands.Range[str, 1, 500],
+) -> None:
+    guild_id = await require_bot_staff(interaction)
+    if guild_id is None:
+        return
+    if ACCOUNT_ID_PATTERN.fullmatch(account_id) is None:
+        await interaction.response.send_message(
+            "Enter a valid Discord user ID (17–20 digits).",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        blacklist_store.add(guild_id, account_id, reason)
+    except ValueError as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+    except RuntimeError:
+        logger.exception("Could not add account to the server blacklist")
+        await interaction.response.send_message(
+            "The blacklist could not be updated. Check the bot's logs and storage.",
+            ephemeral=True,
+        )
+    else:
+        await interaction.response.send_message(
+            f"Account `{account_id}` was added to this server's blacklist.",
+            ephemeral=True,
+        )
+
+
+@blacklist.command(
+    name="remove",
+    description="Remove an account from this server's blacklist.",
+)
+@app_commands.describe(account_id="The account's numeric Discord user ID")
+async def blacklist_remove(
+    interaction: discord.Interaction,
+    account_id: str,
+) -> None:
+    guild_id = await require_bot_staff(interaction)
+    if guild_id is None:
+        return
+    if ACCOUNT_ID_PATTERN.fullmatch(account_id) is None:
+        await interaction.response.send_message(
+            "Enter a valid Discord user ID (17–20 digits).",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        removed = blacklist_store.remove(guild_id, account_id)
+    except RuntimeError:
+        logger.exception("Could not remove account from the server blacklist")
+        await interaction.response.send_message(
+            "The blacklist could not be updated. Check the bot's logs and storage.",
+            ephemeral=True,
+        )
+        return
+
+    message = (
+        f"Account `{account_id}` was removed from this server's blacklist."
+        if removed
+        else f"Account `{account_id}` was not on this server's blacklist."
+    )
+    await interaction.response.send_message(message, ephemeral=True)
+
+
+@blacklist.command(name="list", description="List this server's blacklisted accounts.")
+async def blacklist_list(interaction: discord.Interaction) -> None:
+    guild_id = await require_bot_staff(interaction)
+    if guild_id is None:
+        return
+    try:
+        accounts = blacklist_store.list_accounts(guild_id)
+    except RuntimeError:
+        logger.exception("Could not read the server blacklist")
+        await interaction.response.send_message(
+            "The blacklist could not be read. Check the bot's logs and storage.",
+            ephemeral=True,
+        )
+        return
+
+    if not accounts:
+        await interaction.response.send_message(
+            "This server's blacklist is empty.",
+            ephemeral=True,
+        )
+        return
+
+    account_ids = sorted(accounts)
+    displayed_ids = account_ids[:80]
+    listing = "\n".join(f"`{account_id}`" for account_id in displayed_ids)
+    if len(account_ids) > len(displayed_ids):
+        listing += f"\n…and {len(account_ids) - len(displayed_ids)} more."
+    await interaction.response.send_message(
+        f"**Blacklisted accounts ({len(account_ids)}):**\n{listing}",
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.tree.command(
+    name="announce",
+    description="Post blacklist totals to a channel.",
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    channel="The text channel where the announcement will be posted",
+)
+async def announce(
+    interaction: discord.Interaction,
+    channel: discord.TextChannel,
+) -> None:
+    guild_id = await require_bot_staff(interaction)
+    if guild_id is None:
+        return
+    if channel.guild.id != guild_id:
+        await interaction.response.send_message(
+            "Choose a text channel from this server.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        total, this_week = blacklist_store.stats(guild_id)
+    except RuntimeError:
+        logger.exception("Could not read blacklist statistics for guild %s", guild_id)
+        await interaction.response.send_message(
+            "Blacklist statistics could not be read. Check the bot's logs and storage.",
+            ephemeral=True,
+        )
+        return
+
+    embed = discord.Embed(
+        title="1x Blacklist Statistics",
+        description=(
+            f"**Total blacklist additions:** {total:,}\n"
+            f"**Blacklist additions this week:** {this_week:,}"
+        ),
+        color=discord.Color.blurple(),
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text="Weekly count starts Monday at 00:00 UTC")
+    embed.set_author(name=interaction.user.display_name)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        await channel.send(
+            embed=embed,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException:
+        logger.exception(
+            "Could not post an announcement to channel %s in guild %s",
+            channel.id,
+            guild_id,
+        )
+        await interaction.followup.send(
+            "The announcement could not be posted. Check the bot's channel permissions.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.followup.send(
+        f"Announcement posted in {channel.mention}.",
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.event
+async def on_member_join(member: discord.Member) -> None:
+    try:
+        reason = blacklist_store.get_reason(member.guild.id, member.id)
+    except RuntimeError:
+        logger.exception(
+            "Could not check the blacklist for a joining account in guild %s",
+            member.guild.id,
+        )
+        return
+
+    if reason is None:
+        return
+
+    try:
+        await member.guild.ban(
+            member,
+            reason=f"1x blacklist match: {reason[:450]}",
+        )
+    except discord.HTTPException:
+        logger.exception(
+            "Could not ban blacklisted account %s from guild %s",
+            member.id,
+            member.guild.id,
+        )
+        return
+
+    logger.info(
+        "Banned blacklisted account %s from guild %s",
+        member.id,
+        member.guild.id,
+    )
+
+
+bot.tree.add_command(blacklist)
+
+
+def main() -> None:
+    token = os.getenv("DISCORD_TOKEN")
+    if not token:
+        raise SystemExit(
+            "DISCORD_TOKEN is not set. Copy .env.example to .env and add your bot token."
+        )
+
+    bot.run(token, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()

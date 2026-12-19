@@ -25,6 +25,16 @@ logging.basicConfig(
 logger = logging.getLogger("1x")
 ACCOUNT_ID_PATTERN = re.compile(r"[0-9]{17,20}")
 BOT_STAFF_ROLE_ID = 1583871105339494440
+BLACKLIST_REASONS = (
+    "Scam or phishing",
+    "Spam or unsolicited advertising",
+    "Malicious or abusive bot",
+    "Raid participation",
+    "Impersonation",
+    "Harassment or threats",
+    "Malware or malicious links",
+    "Other policy violation",
+)
 
 
 class BlacklistEntry(TypedDict):
@@ -342,14 +352,20 @@ async def require_bot_staff(interaction: discord.Interaction) -> int | None:
 
 
 @blacklist.command(name="add", description="Blacklist an account in this server.")
+@app_commands.choices(
+    reason=[
+        app_commands.Choice(name=reason, value=reason)
+        for reason in BLACKLIST_REASONS
+    ]
+)
 @app_commands.describe(
     account_id="The account's numeric Discord user ID",
-    reason="Why this account is being blocked (up to 500 characters)",
+    reason="Choose a reason from the predefined list",
 )
 async def blacklist_add(
     interaction: discord.Interaction,
     account_id: str,
-    reason: app_commands.Range[str, 1, 500],
+    reason: app_commands.Choice[str],
 ) -> None:
     guild_id = await require_bot_staff(interaction)
     if guild_id is None:
@@ -362,7 +378,7 @@ async def blacklist_add(
         return
 
     try:
-        blacklist_store.add(guild_id, account_id, reason)
+        blacklist_store.add(guild_id, account_id, reason.value)
     except ValueError as exc:
         await interaction.response.send_message(str(exc), ephemeral=True)
     except RuntimeError:

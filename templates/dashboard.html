@@ -61,7 +61,12 @@
           <label for="account_id">Discord user ID</label>
           <input id="account_id" name="account_id" inputmode="numeric" pattern="[0-9]{17,20}" maxlength="20" placeholder="123456789012345678" required>
           <label for="reason">Reason</label>
-          <textarea id="reason" name="reason" maxlength="500" rows="3" placeholder="Describe why this account is being added" required></textarea>
+          <select id="reason" name="reason" required>
+            <option value="" selected disabled>Choose a reason</option>
+            {% for reason in blacklist_reasons %}
+              <option value="{{ reason }}">{{ reason }}</option>
+            {% endfor %}
+          </select>
           <button class="button button-primary" type="submit">Add to blacklist</button>
         </form>
         <p class="fine-print">Adding an account records the event for the lifetime and weekly statistics.</p>

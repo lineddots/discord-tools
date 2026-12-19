@@ -76,11 +76,16 @@ Blacklist entries are per-server and are stored in
 `blacklisted_accounts.json` by default. Members with bot staff role ID
 `1583871105339494440` can use:
 
-- `/blacklist add account_id reason` to add a Discord user ID.
+- `/blacklist add account_id reason` to add a Discord user ID using a
+  predefined reason.
 - `/blacklist remove account_id` to remove it.
 - `/blacklist list` to see the IDs in that server's list.
 - `/announce channel` to post total and current-week blacklist statistics in a
   text channel.
+
+Predefined blacklist reasons are scam or phishing, spam or unsolicited
+advertising, malicious or abusive bot, raid participation, impersonation,
+harassment or threats, malware or malicious links, and other policy violation.
 
 To get an account ID, enable **Developer Mode** in Discord's **User Settings** >
 **Advanced**, then right-click the account and choose **Copy User ID**.

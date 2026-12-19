@@ -19,7 +19,12 @@ from flask import (
 )
 from waitress import serve
 
-from bot import ACCOUNT_ID_PATTERN, BOT_STAFF_ROLE_ID, blacklist_store
+from bot import (
+    ACCOUNT_ID_PATTERN,
+    BLACKLIST_REASONS,
+    BOT_STAFF_ROLE_ID,
+    blacklist_store,
+)
 
 
 logger = logging.getLogger("1x.dashboard")
@@ -213,6 +218,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
             total=total,
             this_week=this_week,
             accounts=sorted(accounts.items(), reverse=True),
+            blacklist_reasons=BLACKLIST_REASONS,
             csrf_token=session["csrf_token"],
         )
 
@@ -221,12 +227,12 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     def add_account() -> Any:
         validate_csrf()
         account_id = request.form.get("account_id", "").strip()
-        reason = request.form.get("reason", "").strip()
+        reason = request.form.get("reason", "")
         if ACCOUNT_ID_PATTERN.fullmatch(account_id) is None:
             flash("Enter a valid Discord user ID (17–20 digits).", "error")
             return redirect(url_for("dashboard"))
-        if not reason or len(reason) > 500:
-            flash("Enter a reason between 1 and 500 characters.", "error")
+        if reason not in BLACKLIST_REASONS:
+            flash("Choose a reason from the predefined list.", "error")
             return redirect(url_for("dashboard"))
 
         try:

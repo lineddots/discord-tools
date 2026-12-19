@@ -70,9 +70,9 @@ h2 { margin: 0; font-size: 1.24rem; letter-spacing: -.035em; }
 .panel-heading .eyebrow { margin-bottom: 7px; }
 .stack-form { display: grid; gap: 10px; }
 .stack-form label { margin-top: 3px; color: #d3d5df; font-size: .78rem; font-weight: 600; }
-.stack-form input, .stack-form textarea { width: 100%; padding: 11px 12px; border: 1px solid var(--border); border-radius: 8px; outline: none; background: #141721; color: var(--text); font-size: .83rem; }
+.stack-form input, .stack-form textarea, .stack-form select { width: 100%; padding: 11px 12px; border: 1px solid var(--border); border-radius: 8px; outline: none; background: #141721; color: var(--text); font-size: .83rem; }
 .stack-form textarea { resize: vertical; }
-.stack-form input:focus, .stack-form textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.stack-form input:focus, .stack-form textarea:focus, .stack-form select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .stack-form .button { margin-top: 5px; }
 .panel > .fine-print { margin-top: 15px; }
 .list-panel { min-width: 0; }

@@ -81,6 +81,9 @@ are stored in `blacklisted_accounts.json` by default. Members with bot staff rol
 
 - `/blacklist add account_id reason` to add a Discord user ID to the global
   list using a predefined reason.
+- `/mass-blacklist-users file category` to scan a UTF-8 text attachment for
+  unique Discord user IDs and add them all using one predefined category. Files
+  are limited to 1 MiB, and IDs must be 17–20 digits.
 - `/blacklist remove account_id` to remove it globally.
 - `/blacklist list` to see all globally blacklisted IDs.
 - `/announce channel` to post total and current-week blacklist statistics in a

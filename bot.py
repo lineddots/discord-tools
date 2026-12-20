@@ -25,6 +25,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("1x")
 ACCOUNT_ID_PATTERN = re.compile(r"[0-9]{17,20}")
+ACCOUNT_ID_SCAN_PATTERN = re.compile(r"(?<![0-9])[0-9]{17,20}(?![0-9])")
+MAX_BLACKLIST_UPLOAD_SIZE = 1024 * 1024
 BOT_STAFF_ROLE_ID = 1583871105339494440
 BLACKLIST_REASONS = (
     "Scam or phishing",
@@ -331,6 +333,28 @@ class AccountBlacklist:
             )
             self._write(data)
 
+    def add_many(self, account_ids: list[str], reason: str) -> tuple[int, int]:
+        with self._locked():
+            data = self._read()
+            added_at = datetime.now(timezone.utc).isoformat()
+            added = 0
+            already_blacklisted = 0
+            for account_id in account_ids:
+                if account_id in data["accounts"]:
+                    already_blacklisted += 1
+                    continue
+                data["accounts"][account_id] = {
+                    "reason": reason,
+                    "added_at": added_at,
+                }
+                data["history"].append(
+                    {"account_id": account_id, "added_at": added_at}
+                )
+                added += 1
+            if added:
+                self._write(data)
+            return added, already_blacklisted
+
     def remove(self, account_id: str) -> bool:
         with self._locked():
             data = self._read()
@@ -593,6 +617,89 @@ async def blacklist_add(
             f"Account `{account_id}` was added to the global blacklist.",
             ephemeral=True,
         )
+
+
+@bot.tree.command(
+    name="mass-blacklist-users",
+    description="Blacklist every user ID found in an uploaded text file.",
+)
+@app_commands.choices(
+    category=[
+        app_commands.Choice(name=reason, value=reason)
+        for reason in BLACKLIST_REASONS
+    ]
+)
+@app_commands.describe(
+    file="A UTF-8 text file containing Discord user IDs",
+    category="Choose the blacklist category for all matched users",
+)
+async def mass_blacklist_users(
+    interaction: discord.Interaction,
+    file: discord.Attachment,
+    category: app_commands.Choice[str],
+) -> None:
+    if await require_bot_staff(interaction) is None:
+        return
+    if file.size > MAX_BLACKLIST_UPLOAD_SIZE:
+        await interaction.response.send_message(
+            "The file must be no larger than 1 MiB.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        contents = await file.read()
+    except discord.HTTPException:
+        logger.exception("Could not read mass blacklist attachment")
+        await interaction.followup.send(
+            "The attachment could not be downloaded. Please try again.",
+            ephemeral=True,
+        )
+        return
+
+    if len(contents) > MAX_BLACKLIST_UPLOAD_SIZE:
+        await interaction.followup.send(
+            "The file must be no larger than 1 MiB.",
+            ephemeral=True,
+        )
+        return
+    try:
+        text = contents.decode("utf-8")
+    except UnicodeDecodeError:
+        await interaction.followup.send(
+            "Upload a UTF-8 text file containing the user IDs.",
+            ephemeral=True,
+        )
+        return
+
+    account_ids = list(dict.fromkeys(ACCOUNT_ID_SCAN_PATTERN.findall(text)))
+    if not account_ids:
+        await interaction.followup.send(
+            "No valid Discord user IDs (17–20 digits) were found in the file.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        added, already_blacklisted = blacklist_store.add_many(
+            account_ids,
+            category.value,
+        )
+    except RuntimeError:
+        logger.exception("Could not mass-add accounts to the global blacklist")
+        await interaction.followup.send(
+            "The blacklist could not be updated. Check the bot's logs and storage.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.followup.send(
+        f"Mass blacklist complete: {added} added, "
+        f"{already_blacklisted} already blacklisted "
+        f"({len(account_ids)} unique user IDs found).",
+        ephemeral=True,
+    )
 
 
 @blacklist.command(
